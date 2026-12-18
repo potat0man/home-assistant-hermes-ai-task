@@ -1,9 +1,14 @@
 {
   "domain": "hermes_ai",
   "name": "Hermes AI Task",
-  "codeowners": ["@potat0man"],
+  "codeowners": [
+    "@potat0man"
+  ],
   "config_flow": true,
-  "dependencies": ["ai_task", "conversation"],
+  "dependencies": [
+    "ai_task",
+    "conversation"
+  ],
   "documentation": "https://github.com/potat0man/home-assistant-hermes-ai-task",
   "integration_type": "service",
   "iot_class": "local_polling",
