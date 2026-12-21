@@ -10,9 +10,9 @@ It talks to the OpenAI-compatible API server that Hermes Agent runs (`/v1/chat/c
 
 - `ai_task.generate_data` with plain text or **structured output** (JSON matching the `structure` you give)
 - **Image attachments** (camera snapshots, uploaded images) sent to Hermes as images
-- Pick the agent **profile** (model) and the **timeout** in the options; changes apply at once
+- Pick the **model** and the **timeout** in the options; changes apply at once
 - Setup retries while Hermes is offline, asks for a new key when Hermes rejects it, and lets you change the URL later (Reconfigure)
-- Clear errors in the log and traces: unreachable, wrong key, busy (HTTP 429), timeout, no valid JSON
+- Clear errors in the log and traces: unreachable, wrong key, busy (HTTP 429), task too large, timeout, failed or empty run, no matching JSON
 
 ## Requirements
 
@@ -31,14 +31,14 @@ Settings → Devices & services → Add integration → **Hermes AI Task**.
 
 | Setting | | |
 | --- | --- | --- |
-| API URL | `http://localhost:8642/v1` | Base URL including `/v1`. |
+| API URL | `http://localhost:8642/v1` | Base URL including `/v1`. For a named profile use `http://localhost:8642/p/<profile>/v1`. |
 | API key | | The value of `API_SERVER_KEY`. |
 
 Options (gear icon):
 
 | Option | Default | |
 | --- | --- | --- |
-| Model (agent profile) | first model Hermes lists, usually `hermes-agent` | Sent as `model`. Choose a named profile if you run several. |
+| Model | first model Hermes lists, usually `hermes-agent` | Sent as `model`. Hermes lists its agent and your `model_routes` aliases, and runs its default model for names it does not know. |
 | Timeout | 300 s | Agent runs that use tools can take minutes. |
 
 To use it for actions that name no entity, and for the Suggest buttons, choose **Hermes** as the preferred AI Task entity for data generation (see [Choosing the preferred AI task entities](https://www.home-assistant.io/integrations/ai_task/)).
@@ -85,7 +85,7 @@ response_variable: result
 
 ## How structured output works
 
-Hermes' API server takes no JSON schema parameter, so the schema is added to the prompt and the reply is parsed leniently: a bare JSON value, one inside a Markdown code fence, or the first JSON value in a chatty reply are all accepted. If no JSON is found, the action fails with the start of Hermes' reply in the error.
+Hermes' API server takes no JSON schema parameter, so the schema is added to the prompt and the reply is parsed leniently: a bare JSON value, one inside a Markdown code fence, or one in a chatty reply are all accepted. The value must be an object with every `required` field; otherwise the action fails with the start of Hermes' reply in the error. Field types are not checked.
 
 ## Limits
 

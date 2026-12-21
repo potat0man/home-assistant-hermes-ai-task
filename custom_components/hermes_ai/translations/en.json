@@ -9,7 +9,7 @@
           "api_key": "API key"
         },
         "data_description": {
-          "url": "Base URL including /v1, for example http://192.168.1.20:8642/v1.",
+          "url": "Base URL including /v1, for example http://192.168.1.20:8642/v1. For a named profile use http://192.168.1.20:8642/p/PROFILE/v1.",
           "api_key": "The value of API_SERVER_KEY in Hermes."
         }
       },
@@ -27,7 +27,7 @@
           "api_key": "API key"
         },
         "data_description": {
-          "url": "Base URL including /v1, for example http://192.168.1.20:8642/v1.",
+          "url": "Base URL including /v1, for example http://192.168.1.20:8642/v1. For a named profile use http://192.168.1.20:8642/p/PROFILE/v1.",
           "api_key": "The value of API_SERVER_KEY in Hermes."
         }
       }
@@ -48,11 +48,11 @@
       "init": {
         "title": "Hermes options",
         "data": {
-          "model": "Model (agent profile)",
+          "model": "Model",
           "timeout": "Timeout"
         },
         "data_description": {
-          "model": "Sent as the model field. Hermes lists its agent here; use hermes-agent unless you run named profiles.",
+          "model": "The agent and any model_routes aliases that Hermes lists. Hermes runs its default model for names it does not know.",
           "timeout": "How long to wait for Hermes to finish a task. Agent runs that use tools can take minutes."
         }
       }

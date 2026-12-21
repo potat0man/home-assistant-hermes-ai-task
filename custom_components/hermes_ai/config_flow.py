@@ -163,7 +163,7 @@ class HermesAIConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HermesOptionsFlow(OptionsFlowWithReload):
-    """Choose the model (agent profile) and the request timeout."""
+    """Choose the model and the request timeout."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show the options."""

@@ -18,3 +18,6 @@ MAX_TIMEOUT = 1800
 
 # Time allowed for the quick /models check during setup and config flows.
 CHECK_TIMEOUT = 15
+
+# Hermes silently cuts every text part of a message to this many characters.
+MAX_PART_LENGTH = 65_536

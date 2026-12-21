@@ -20,7 +20,15 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import auth_headers
-from .const import CONF_MODEL, CONF_TIMEOUT, DEFAULT_MODEL, DEFAULT_TIMEOUT, DOMAIN
+from .const import (
+    CONF_MODEL,
+    CONF_TIMEOUT,
+    DEFAULT_MODEL,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+    LOGGER,
+    MAX_PART_LENGTH,
+)
 
 if TYPE_CHECKING:
     from . import HermesConfigEntry
@@ -45,11 +53,11 @@ ROLES: dict[type, str] = {
 }
 
 JSON_INSTRUCTION = (
-    "\n\nReply with ONLY a JSON value, no prose and no code fences, "
-    "matching this JSON schema: {schema}"
+    "Reply with ONLY a JSON value, no prose and no code fences, matching this JSON schema: {schema}"
 )
 
 _FENCE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```$", re.S)
+_JSON_START = re.compile(r"[{\[]")
 
 
 async def async_setup_entry(
@@ -61,8 +69,22 @@ async def async_setup_entry(
     async_add_entities([HermesTaskEntity(entry)])
 
 
-def parse_json(text: str) -> Any:
-    """Return the first JSON value in a model reply.
+def _fits(value: Any, schema: dict[str, Any] | None) -> bool:
+    """Return if a value looks like the object the schema asks for.
+
+    This tells the answer apart from other JSON in the reply, such as a "[1]"
+    citation or the inner object of an answer that was cut off.
+    """
+    if not schema or schema.get("type") != "object":
+        return True
+    if not isinstance(value, dict) or not value.keys() >= set(schema.get("required", [])):
+        return False
+    properties = schema.get("properties")
+    return not value or not properties or not value.keys().isdisjoint(properties)
+
+
+def parse_json(text: str, schema: dict[str, Any] | None = None) -> Any:
+    """Return the first JSON value in a model reply that fits the schema.
 
     Accepts a bare JSON value, one wrapped in a Markdown code fence, or one
     surrounded by prose. Raises ValueError when there is none.
@@ -71,16 +93,23 @@ def parse_json(text: str) -> Any:
     if match := _FENCE.match(text):
         text = match.group(1).strip()
     try:
-        return json.loads(text)
+        value = json.loads(text)
     except ValueError:
         pass
+    else:
+        if _fits(value, schema):
+            return value
+        raise ValueError("JSON value does not fit the schema")
     decoder = json.JSONDecoder()
-    for index, char in enumerate(text):
-        if char in "{[":
-            try:
-                return decoder.raw_decode(text, index)[0]
-            except ValueError:
-                continue
+    index = 0
+    while match := _JSON_START.search(text, index):
+        try:
+            value, index = decoder.raw_decode(text, match.start())
+        except ValueError:
+            index = match.start() + 1
+            continue
+        if _fits(value, schema):
+            return value
     raise ValueError("no JSON value found")
 
 
@@ -97,6 +126,20 @@ def _image_part(attachment: conversation.Attachment) -> dict[str, Any]:
     }
 
 
+def _text_parts(text: str) -> list[dict[str, Any]]:
+    """Return text content parts, split at line breaks to stay under Hermes' cap.
+
+    Hermes cuts longer parts without an error and joins text parts with a newline.
+    """
+    parts = []
+    while len(text) > MAX_PART_LENGTH:
+        cut = text.rfind("\n", 1, MAX_PART_LENGTH + 1)
+        end, start = (cut, cut + 1) if cut > 0 else (MAX_PART_LENGTH, MAX_PART_LENGTH)
+        parts.append({"type": "text", "text": text[:end]})
+        text = text[start:]
+    return [*parts, {"type": "text", "text": text}]
+
+
 def build_messages(content: list[Any], json_schema: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Turn the chat log into OpenAI chat messages (blocking: reads attachments)."""
     messages: list[dict[str, Any]] = []
@@ -104,35 +147,63 @@ def build_messages(content: list[Any], json_schema: dict[str, Any] | None) -> li
         role = ROLES.get(type(item))
         if role is None or not item.content:
             continue
-        messages.append({"role": role, "content": item.content})
-        attachments = getattr(item, "attachments", None)
-        if role == "user" and attachments:
-            messages[-1]["content"] = [
-                {"type": "text", "text": item.content},
-                *(_image_part(att) for att in attachments),
-            ]
+        if role != "user":
+            messages.append({"role": role, "content": item.content})
+            continue
+        images = [_image_part(att) for att in getattr(item, "attachments", None) or []]
+        messages.append({"role": role, "content": [*_text_parts(item.content), *images]})
 
     if json_schema is not None:
-        note = JSON_INSTRUCTION.format(schema=json.dumps(json_schema))
-        last = messages[-1] if messages else None
-        if last is None or last["role"] != "user":
-            messages.append({"role": "user", "content": note.strip()})
-        elif isinstance(last["content"], list):
-            last["content"][0]["text"] += note
-        else:
-            last["content"] += note
+        # A part of its own, so long instructions can't push it past Hermes' cap.
+        note = _text_parts(JSON_INSTRUCTION.format(schema=json.dumps(json_schema)))
+        if not messages or messages[-1]["role"] != "user":
+            messages.append({"role": "user", "content": []})
+        parts = messages[-1]["content"]
+        index = sum(part["type"] == "text" for part in parts)
+        parts[index:index] = note
+
+    for message in messages:  # Plain text needs no parts.
+        if isinstance(message["content"], list) and len(message["content"]) == 1:
+            message["content"] = message["content"][0]["text"]
     return messages
 
 
-def _reply_text(payload: Any) -> str:
-    """Return the assistant text from a chat completion response."""
+def _error_text(body: str) -> str:
+    """Return the message of an OpenAI-style error body, or the body itself."""
     try:
-        content = payload["choices"][0]["message"]["content"]
+        return str(json.loads(body)["error"]["message"])[:200]
+    except (KeyError, TypeError, ValueError):
+        return body[:200]
+
+
+def _reply_text(payload: Any) -> str:
+    """Return the assistant text from a chat completion response.
+
+    Hermes answers HTTP 200 for a failed run that produced any text, for example
+    a provider error, and tells it apart only by finish_reason.
+    """
+    try:
+        choice = payload["choices"][0]
+        content = choice["message"]["content"]
     except (KeyError, IndexError, TypeError) as err:
         raise HomeAssistantError(f"Unexpected reply from Hermes: {str(payload)[:200]}") from err
     if isinstance(content, list):  # Content parts instead of a plain string.
         content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    return content or ""
+    content = content or ""
+
+    details = payload.get("hermes") or {}
+    reason = choice.get("finish_reason")
+    if reason in ("error", "cancelled"):
+        cause = str(details.get("error") or content or reason)[:200]
+        raise HomeAssistantError(f"Hermes did not finish the task: {cause}")
+    if not content.strip():
+        raise HomeAssistantError("Hermes sent an empty reply")
+    if reason == "length":
+        LOGGER.warning(
+            "Hermes stopped early (%s), its reply may be incomplete",
+            details.get("error_code") or reason,
+        )
+    return content
 
 
 class HermesTaskEntity(ai_task.AITaskEntity):
@@ -179,9 +250,11 @@ class HermesTaskEntity(ai_task.AITaskEntity):
         if not task.structure:
             return ai_task.GenDataTaskResult(conversation_id=chat_log.conversation_id, data=text)
         try:
-            data = parse_json(text)
+            data = parse_json(text, json_schema)
         except ValueError as err:
-            raise HomeAssistantError(f"Hermes returned no valid JSON: {text[:200]}") from err
+            raise HomeAssistantError(
+                f"Hermes returned no JSON matching the structure: {text[:200]}"
+            ) from err
         return ai_task.GenDataTaskResult(conversation_id=chat_log.conversation_id, data=data)
 
     async def _async_complete(self, messages: list[dict[str, Any]]) -> str:
@@ -202,13 +275,17 @@ class HermesTaskEntity(ai_task.AITaskEntity):
                 if resp.status in (401, 403):
                     self._entry.async_start_reauth(self.hass)
                     raise HomeAssistantError("Hermes rejected the API key")
+                if resp.status == 413:
+                    raise HomeAssistantError(
+                        "The task is too large for Hermes, send fewer or smaller images"
+                    )
                 if resp.status == 429:
                     raise HomeAssistantError(
                         "Hermes is busy (too many concurrent runs), try again later"
                     )
                 if resp.status != 200:
                     raise HomeAssistantError(
-                        f"Hermes API error {resp.status}: {(await resp.text())[:200]}"
+                        f"Hermes API error {resp.status}: {_error_text(await resp.text())}"
                     )
                 payload = await resp.json(content_type=None)
         except TimeoutError as err:
