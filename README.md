@@ -17,31 +17,45 @@ It talks to the OpenAI-compatible API server that Hermes Agent runs (`/v1/chat/c
 ## Requirements
 
 - Home Assistant 2026.3 or newer
-- Hermes Agent with its API server turned on and `API_SERVER_KEY` set. The server listens on `127.0.0.1:8642` by default; set `API_SERVER_HOST=0.0.0.0` if Home Assistant runs on another machine.
+- Hermes Agent with its [API server](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server) turned on
+
+To turn the API server on, add this to `~/.hermes/.env` and restart the Hermes gateway:
+
+```bash
+API_SERVER_ENABLED=true
+API_SERVER_KEY=your-key   # at least 16 characters, e.g. from: openssl rand -hex 32
+API_SERVER_HOST=0.0.0.0   # only if Home Assistant runs on another machine
+```
 
 ## Install
 
-Marketplace → three dots → Custom repositories → `potat0man/home-assistant-hermes-ai-task`, category Integration → install → restart.
+1. Open **Marketplace** (**HACS** before Home Assistant 2026.11) → three dots → **Custom repositories**.
+2. Add `potat0man/home-assistant-hermes-ai-task` with the category Integration, and install it.
+3. Restart Home Assistant.
 
 Manual: download `hermes_ai.zip` from the [latest release](https://github.com/potat0man/home-assistant-hermes-ai-task/releases/latest), unzip it into `config/custom_components/hermes_ai/`, restart.
 
 ## Configuration
 
-Settings → Devices & services → Add integration → **Hermes AI Task**.
+Go to **Settings → Devices & services → Add integration → Hermes AI Task**.
 
-| Setting | | |
-| --- | --- | --- |
-| API URL | `http://localhost:8642/v1` | Base URL including `/v1`. For a named profile use `http://localhost:8642/p/<profile>/v1`. |
-| API key | | The value of `API_SERVER_KEY`. |
+| Setting | Value |
+| --- | --- |
+| API URL | Base URL including `/v1`, for example `http://192.168.1.20:8642/v1`. `localhost` only works if Hermes and Home Assistant share the same host network. |
+| API key | The value of `API_SERVER_KEY`. |
 
 Options (gear icon):
 
-| Option | Default | |
+| Option | Default | Description |
 | --- | --- | --- |
-| Model | first model Hermes lists, usually `hermes-agent` | Sent as `model`. Hermes lists its agent and your `model_routes` aliases, and runs its default model for names it does not know. |
-| Timeout | 300 s | Agent runs that use tools can take minutes. |
+| Model | first model Hermes lists, usually `hermes-agent` | Hermes lists its agent and your `model_routes` aliases. It runs its default model for names it does not know. |
+| Timeout | 300 s | 10 to 1800 s. Agent runs that use tools can take minutes. |
 
-To use it for actions that name no entity, and for the Suggest buttons, choose **Hermes** as the preferred AI Task entity for data generation (see [Choosing the preferred AI task entities](https://www.home-assistant.io/integrations/ai_task/)).
+To use Hermes for the **Suggest** buttons and for actions that name no entity, go to **Settings → System → AI** and select it under **Data generation tasks**.
+
+### Named profiles
+
+A Hermes profile is chosen by URL, not by the model option: `http://192.168.1.20:8642/p/<profile>/v1`. Use the profile's own `API_SERVER_KEY` from `~/.hermes/profiles/<profile>/.env`; the default key does not work there. If the URL gives an error, check that `gateway.multiplex_profiles` is not turned off in Hermes. Add the integration once per profile to get an entity for each.
 
 ## Examples
 
@@ -81,7 +95,12 @@ data:
 response_variable: result
 ```
 
-`result.data.parcel` is `true` or `false`.
+`result.data.parcel` is `true` or `false`, so a later step can check it:
+
+```yaml
+condition: template
+value_template: "{{ result.data.parcel }}"
+```
 
 ## How structured output works
 
@@ -89,11 +108,25 @@ Hermes' API server takes no JSON schema parameter, so the schema is added to the
 
 ## Limits
 
-- Only data generation; image generation is not offered.
-- Only image attachments; Hermes refuses other file types.
-- Each task is sent on its own (stateless `/chat/completions`). Hermes' long-term memory still applies if you use it.
+- Only data generation: no image generation, and no `ai_task.evaluate`.
+- Only image attachments, because Hermes refuses other file types. One request can be up to 10 MB, which is about 7 MB of images.
+- Each task is sent on its own, without earlier tasks. Hermes' long-term memory still applies if you use it.
+- Every task is a full agent run, so Hermes can use any tool you gave it, including ones that change things. For tasks that should only answer, use a profile with fewer tools.
+
+## Troubleshooting
+
+| Error | What to do |
+| --- | --- |
+| Can't reach Hermes | Check that the gateway runs and that `API_SERVER_HOST` allows other machines. Open `http://<hermes>:8642/health` to test. |
+| Hermes rejected the API key | Enter the current `API_SERVER_KEY` when Home Assistant asks for it. A named profile has its own key. |
+| Hermes is busy | Hermes runs 10 requests at a time by default. Raise `gateway.api_server.max_concurrent_runs`, or spread your automations out. |
+| Hermes did not answer within … seconds | Raise the timeout in the options. |
+| Hermes did not finish the task | The run failed in Hermes, for example because of a model provider error. The cause follows in the message; the Hermes log has the details. |
+| Hermes returned no JSON matching the structure | Make the instructions clearer, or make fields optional if they can be missing. |
 
 ## Development
+
+Needs Python 3.14.
 
 ```bash
 pip install -r requirements_test.txt
@@ -101,7 +134,7 @@ pip install $(python script/component_requirements.py)
 pytest
 ```
 
-Releases: push a tag `vYYYY.MM.DD.HHMM` or run the Release workflow; it builds `hermes_ai.zip` and publishes the GitHub release that the Marketplace installs.
+Releases: run the Release workflow with a version like `2026.12.21.2119`. It updates `manifest.json`, creates the tag, builds `hermes_ai.zip` and publishes the GitHub release that the Marketplace installs.
 
 ## License
 
