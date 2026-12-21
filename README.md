@@ -102,3 +102,7 @@ pytest
 ```
 
 Releases: push a tag `vYYYY.MM.DD.HHMM` or run the Release workflow; it builds `hermes_ai.zip` and publishes the GitHub release that the Marketplace installs.
+
+## License
+
+[MIT](LICENSE)
