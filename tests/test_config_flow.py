@@ -56,6 +56,27 @@ async def test_user_flow_errors(hass: HomeAssistant, aioclient_mock) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_abandoned_flow(hass: HomeAssistant, aioclient_mock) -> None:
+    """Setup can start again after the page was reloaded in the middle of it."""
+    aioclient_mock.get(f"{URL}/models", status=401)
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": URL, "api_key": "bad"}
+        )
+        assert result["errors"] == {"base": "invalid_auth"}
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{URL}/models", json=MODELS)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": URL, "api_key": KEY}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert not hass.config_entries.flow.async_progress()
+
+
 async def test_duplicate(hass: HomeAssistant, aioclient_mock, config_entry) -> None:
     """The same URL can't be added twice."""
     config_entry.add_to_hass(hass)

@@ -72,7 +72,8 @@ class HermesAIConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             url = normalize_url(user_input[CONF_URL])
             api_key = user_input[CONF_API_KEY].strip()
-            await self.async_set_unique_id(url)
+            # An earlier form that was left open must not block this one.
+            await self.async_set_unique_id(url, raise_on_progress=False)
             self._abort_if_unique_id_configured()
             models = await self._async_validate(url, api_key, errors)
             if models is not None:
